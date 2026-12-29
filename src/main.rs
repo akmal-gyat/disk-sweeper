@@ -2,6 +2,7 @@ mod app;
 mod cleaner;
 mod duplicates;
 mod scanner;
+mod stale;
 mod ui;
 
 use anyhow::Result;
@@ -16,6 +17,7 @@ use duplicates::find_duplicates;
 use humansize::{format_size, DECIMAL};
 use ratatui::{backend::CrosstermBackend, Terminal};
 use scanner::scan_directory;
+use stale::find_stale_files;
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -38,6 +40,10 @@ struct Cli {
     /// Dry-run mode: print summary in terminal without deleting anything
     #[arg(long)]
     dry_run: bool,
+
+    /// Minimum days unused for Stale Files tab
+    #[arg(long, default_value_t = 90)]
+    stale_days: u64,
 }
 
 fn main() -> Result<()> {
@@ -47,6 +53,7 @@ fn main() -> Result<()> {
     let scan = scan_directory(&cli.path);
     let min_dup_bytes = cli.min_dup_mb.saturating_mul(1024 * 1024);
     let dups = find_duplicates(&scan.file_entries, min_dup_bytes);
+    let stale_files = find_stale_files(&scan.file_entries);
 
     if cli.dry_run {
         print_dry_run_summary(&scan, &dups);
@@ -59,7 +66,7 @@ fn main() -> Result<()> {
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
-    let mut app = App::new(scan, dups);
+    let mut app = App::new(scan, dups, stale_files, cli.stale_days);
     let res = run_tui(&mut terminal, &mut app);
 
     disable_raw_mode()?;

@@ -1,6 +1,7 @@
 use crate::cleaner::{delete_items, DeleteMode};
 use crate::duplicates::DuplicateGroup;
 use crate::scanner::{DevArtifact, FolderItem, ScanResult};
+use crate::stale::StaleFile;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use humansize::{format_size, DECIMAL};
 use std::collections::{HashMap, HashSet};
@@ -11,6 +12,7 @@ pub enum ActiveTab {
     LargestFolders,
     DevArtifacts,
     DuplicateFiles,
+    StaleFiles,
 }
 
 impl ActiveTab {
@@ -18,7 +20,8 @@ impl ActiveTab {
         match self {
             Self::LargestFolders => Self::DevArtifacts,
             Self::DevArtifacts => Self::DuplicateFiles,
-            Self::DuplicateFiles => Self::LargestFolders,
+            Self::DuplicateFiles => Self::StaleFiles,
+            Self::StaleFiles => Self::LargestFolders,
         }
     }
 
@@ -27,6 +30,7 @@ impl ActiveTab {
             Self::LargestFolders => 0,
             Self::DevArtifacts => 1,
             Self::DuplicateFiles => 2,
+            Self::StaleFiles => 3,
         }
     }
 }
@@ -66,6 +70,11 @@ pub struct App {
     pub duplicate_rows: Vec<DuplicateRow>,
     pub duplicate_cursor: usize,
 
+    pub all_stale_files: Vec<StaleFile>,
+    pub stale_files: Vec<StaleFile>,
+    pub stale_days: u64,
+    pub stale_cursor: usize,
+
     pub selected: HashMap<PathBuf, u64>,
     pub popup: Option<ConfirmPopup>,
     pub status_message: String,
@@ -73,11 +82,21 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(scan: ScanResult, duplicate_groups: Vec<DuplicateGroup>) -> Self {
+    pub fn new(
+        scan: ScanResult,
+        duplicate_groups: Vec<DuplicateGroup>,
+        all_stale_files: Vec<StaleFile>,
+        stale_days: u64,
+    ) -> Self {
         let current_dir = scan.root.clone();
         let folder_items = scan.get_children(&current_dir);
         let dev_artifacts = scan.dev_artifacts.clone();
         let duplicate_rows = Self::build_duplicate_rows(&duplicate_groups);
+        let stale_files: Vec<StaleFile> = all_stale_files
+            .iter()
+            .filter(|f| f.days_unused >= stale_days)
+            .cloned()
+            .collect();
 
         let status_message = format!(
             "Scanned {} files ({}) | {} errors",
@@ -97,6 +116,10 @@ impl App {
             duplicate_groups,
             duplicate_rows,
             duplicate_cursor: 0,
+            all_stale_files,
+            stale_files,
+            stale_days,
+            stale_cursor: 0,
             selected: HashMap::new(),
             popup: None,
             status_message,
@@ -129,6 +152,7 @@ impl App {
             ActiveTab::LargestFolders => self.folder_items.len(),
             ActiveTab::DevArtifacts => self.dev_artifacts.len(),
             ActiveTab::DuplicateFiles => self.duplicate_rows.len(),
+            ActiveTab::StaleFiles => self.stale_files.len(),
         }
     }
 
@@ -137,6 +161,7 @@ impl App {
             ActiveTab::LargestFolders => self.folder_cursor,
             ActiveTab::DevArtifacts => self.artifact_cursor,
             ActiveTab::DuplicateFiles => self.duplicate_cursor,
+            ActiveTab::StaleFiles => self.stale_cursor,
         }
     }
 
@@ -145,6 +170,7 @@ impl App {
             ActiveTab::LargestFolders => self.folder_cursor = val,
             ActiveTab::DevArtifacts => self.artifact_cursor = val,
             ActiveTab::DuplicateFiles => self.duplicate_cursor = val,
+            ActiveTab::StaleFiles => self.stale_cursor = val,
         }
     }
 
@@ -213,6 +239,9 @@ impl App {
             KeyCode::Char(' ') => {
                 self.toggle_current_selection();
             }
+            KeyCode::Char('t') if self.active_tab == ActiveTab::StaleFiles => {
+                self.cycle_stale_days();
+            }
             KeyCode::Char('d') if !key.modifiers.contains(KeyModifiers::SHIFT) => {
                 self.open_delete_popup(DeleteMode::Trash);
             }
@@ -237,6 +266,10 @@ impl App {
                 Some(DuplicateRow::FileItem { path, size }) => Some((path.clone(), *size)),
                 _ => None,
             },
+            ActiveTab::StaleFiles => self
+                .stale_files
+                .get(self.stale_cursor)
+                .map(|s| (s.path.clone(), s.size)),
         };
 
         if let Some((path, size)) = target {
@@ -299,6 +332,12 @@ impl App {
             self.duplicate_cursor = self.duplicate_rows.len() - 1;
         }
 
+        self.all_stale_files.retain(|s| !deleted_set.contains(&s.path));
+        self.stale_files.retain(|s| !deleted_set.contains(&s.path));
+        if self.stale_cursor >= self.stale_files.len() && !self.stale_files.is_empty() {
+            self.stale_cursor = self.stale_files.len() - 1;
+        }
+
         let action = match mode {
             DeleteMode::Trash => "Moved to Recycle Bin",
             DeleteMode::Permanent => "Permanently deleted",
@@ -319,5 +358,26 @@ impl App {
                 res.failed.len()
             );
         }
+    }
+
+    fn cycle_stale_days(&mut self) {
+        self.stale_days = match self.stale_days {
+            30 => 90,
+            90 => 180,
+            180 => 365,
+            _ => 30,
+        };
+        self.stale_files = self
+            .all_stale_files
+            .iter()
+            .filter(|f| f.days_unused >= self.stale_days)
+            .cloned()
+            .collect();
+        self.stale_cursor = 0;
+        self.status_message = format!(
+            "Stale filter: > {} days unused ({} files).",
+            self.stale_days,
+            self.stale_files.len()
+        );
     }
 }

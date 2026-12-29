@@ -25,6 +25,7 @@ pub fn render(f: &mut Frame, app: &App) {
         ActiveTab::LargestFolders => render_largest_folders(f, app, chunks[1]),
         ActiveTab::DevArtifacts => render_dev_artifacts(f, app, chunks[1]),
         ActiveTab::DuplicateFiles => render_duplicates(f, app, chunks[1]),
+        ActiveTab::StaleFiles => render_stale_files(f, app, chunks[1]),
     }
 
     render_footer(f, app, chunks[2]);
@@ -42,6 +43,7 @@ fn render_tabs(f: &mut Frame, app: &App, area: Rect) {
             " 3. Duplicate Files ({}) ",
             app.duplicate_groups.len()
         )),
+        Line::from(format!(" 4. Stale Files ({}) ", app.stale_files.len())),
     ];
 
     let tabs = Tabs::new(titles)
@@ -270,6 +272,64 @@ fn render_duplicates(f: &mut Frame, app: &App, area: Rect) {
     f.render_stateful_widget(list, area, &mut state);
 }
 
+fn render_stale_files(f: &mut Frame, app: &App, area: Rect) {
+    let items: Vec<ListItem> = app
+        .stale_files
+        .iter()
+        .map(|sf| {
+            let mark = if app.selected.contains_key(&sf.path) {
+                "[x]"
+            } else {
+                "[ ]"
+            };
+            let size_str = format_size(sf.size, DECIMAL);
+            let age_str = format!("{}d ago", sf.days_unused);
+
+            let line = Line::from(vec![
+                Span::styled(
+                    format!("{} ", mark),
+                    Style::default().fg(if app.selected.contains_key(&sf.path) {
+                        Color::Green
+                    } else {
+                        Color::DarkGray
+                    }),
+                ),
+                Span::styled(
+                    format!("{:>10} ", size_str),
+                    Style::default().fg(Color::Yellow),
+                ),
+                Span::styled(
+                    format!("{:<10} ", age_str),
+                    Style::default().fg(Color::Magenta),
+                ),
+                Span::raw(sf.path.display().to_string()),
+            ]);
+            ListItem::new(line)
+        })
+        .collect();
+
+    let total_stale_size: u64 = app.stale_files.iter().map(|s| s.size).sum();
+    let title = format!(
+        " Stale Files (> {} days unused | Total: {}) ",
+        app.stale_days,
+        format_size(total_stale_size, DECIMAL)
+    );
+    let list = List::new(items)
+        .block(Block::default().borders(Borders::ALL).title(title))
+        .highlight_style(
+            Style::default()
+                .bg(Color::DarkGray)
+                .add_modifier(Modifier::BOLD),
+        )
+        .highlight_symbol("▶ ");
+
+    let mut state = ListState::default();
+    if !app.stale_files.is_empty() {
+        state.select(Some(app.stale_cursor));
+    }
+    f.render_stateful_widget(list, area, &mut state);
+}
+
 fn render_footer(f: &mut Frame, app: &App, area: Rect) {
     let selected_info = if app.selected.is_empty() {
         "0 selected".to_string()
@@ -289,7 +349,7 @@ fn render_footer(f: &mut Frame, app: &App, area: Rect) {
             Span::styled(selected_info, Style::default().fg(Color::Green)),
         ]),
         Line::from(Span::styled(
-            "Tab: Switch | ↑/↓/j/k: Move | Enter: Open | Backspace/Esc: Up | Space: Mark | d: Trash | Shift+D: Perm Delete | q: Quit",
+            "Tab: Switch | ↑/↓/j/k: Move | Enter: Open | Backspace/Esc: Up | Space: Mark | t: Stale Days | d: Trash | Shift+D: Perm Delete | q: Quit",
             Style::default().fg(Color::DarkGray),
         )),
     ];
