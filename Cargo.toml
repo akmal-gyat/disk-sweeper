@@ -1,0 +1,17 @@
+[package]
+name = "disk-sweeper"
+version = "0.1.0"
+edition = "2021"
+description = "High-speed CLI + Interactive TUI disk analyzer & cleaner for Windows"
+
+[dependencies]
+anyhow = "1.0"
+blake3 = "1.5"
+chrono = "0.4"
+clap = { version = "4.5", features = ["derive"] }
+crossterm = "0.28"
+humansize = "2.1"
+jwalk = "0.8"
+ratatui = "0.29"
+rayon = "1.10"
+trash = "5.2"
