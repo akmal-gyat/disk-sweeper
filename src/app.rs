@@ -6,6 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use humansize::{format_size, DECIMAL};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::process::Command;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveTab {
@@ -242,6 +243,12 @@ impl App {
             KeyCode::Char('t') if self.active_tab == ActiveTab::StaleFiles => {
                 self.cycle_stale_days();
             }
+            KeyCode::Char('o') => {
+                self.open_current_in_explorer();
+            }
+            KeyCode::Char('a') => {
+                self.toggle_select_all_current_tab();
+            }
             KeyCode::Char('d') if !key.modifiers.contains(KeyModifiers::SHIFT) => {
                 self.open_delete_popup(DeleteMode::Trash);
             }
@@ -278,6 +285,99 @@ impl App {
             } else {
                 self.selected.insert(path, size);
             }
+        }
+    }
+
+    fn current_target_item(&self) -> Option<(PathBuf, u64)> {
+        match self.active_tab {
+            ActiveTab::LargestFolders => self
+                .folder_items
+                .get(self.folder_cursor)
+                .map(|i| (i.path.clone(), i.size)),
+            ActiveTab::DevArtifacts => self
+                .dev_artifacts
+                .get(self.artifact_cursor)
+                .map(|a| (a.path.clone(), a.size)),
+            ActiveTab::DuplicateFiles => match self.duplicate_rows.get(self.duplicate_cursor) {
+                Some(DuplicateRow::FileItem { path, size }) => Some((path.clone(), *size)),
+                _ => None,
+            },
+            ActiveTab::StaleFiles => self
+                .stale_files
+                .get(self.stale_cursor)
+                .map(|s| (s.path.clone(), s.size)),
+        }
+    }
+
+    fn open_current_in_explorer(&mut self) {
+        if let Some((path, _)) = self.current_target_item() {
+            // Hapus prefix verbatim Windows (\\?\) biar explorer.exe nggak bingung
+            let clean_path = path
+                .to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .to_string();
+
+            let result = Command::new("explorer")
+                .arg(format!("/select,{}", clean_path))
+                .spawn();
+
+            match result {
+                Ok(_) => {
+                    self.status_message = format!("Opened in Explorer: {}", clean_path);
+                }
+                Err(e) => {
+                    self.status_message = format!("Failed to open Explorer: {}", e);
+                }
+            }
+        }
+    }
+
+    fn toggle_select_all_current_tab(&mut self) {
+        let items: Vec<(PathBuf, u64)> = match self.active_tab {
+            ActiveTab::LargestFolders => self
+                .folder_items
+                .iter()
+                .map(|i| (i.path.clone(), i.size))
+                .collect(),
+            ActiveTab::DevArtifacts => self
+                .dev_artifacts
+                .iter()
+                .map(|a| (a.path.clone(), a.size))
+                .collect(),
+            ActiveTab::DuplicateFiles => self
+                .duplicate_rows
+                .iter()
+                .filter_map(|r| match r {
+                    DuplicateRow::FileItem { path, size } => Some((path.clone(), *size)),
+                    _ => None,
+                })
+                .collect(),
+            ActiveTab::StaleFiles => self
+                .stale_files
+                .iter()
+                .map(|s| (s.path.clone(), s.size))
+                .collect(),
+        };
+
+        if items.is_empty() {
+            return;
+        }
+
+        let all_selected = items.iter().all(|(p, _)| self.selected.contains_key(p));
+        if all_selected {
+            for (p, _) in &items {
+                self.selected.remove(p);
+            }
+            self.status_message = "Cleared selection in current tab.".to_string();
+        } else {
+            for (p, s) in items {
+                self.selected.insert(p, s);
+            }
+            self.status_message = format!(
+                "Selected {} items ({}).",
+                self.selected.len(),
+                format_size(self.selected_total_bytes(), DECIMAL)
+            );
         }
     }
 
